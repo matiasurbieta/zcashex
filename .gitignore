@@ -25,3 +25,4 @@ zcashex-*.tar
 
 # Temporary files for e.g. tests
 /tmp
+.claude/settings.json

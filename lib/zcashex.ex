@@ -38,6 +38,7 @@ defmodule Zcashex do
                    getbestblockhash
                    getblockcount
                    getdifficulty
+                   getaddressutxos
                    )a
   Enum.each(@info_methods, fn method ->
     @doc """
@@ -48,18 +49,30 @@ defmodule Zcashex do
     end
   end)
 
+
   def getblock(hash, verbosity)
-      when is_binary(hash) and is_integer(verbosity) and verbosity in 0..2 do
+      when verbosity == 2 do
+    {:ok, block} = getblock(hash,1)
+
+    transactions = Enum.map(block["tx"], fn txid ->
+      {:ok, tx} = getrawtransaction(txid, 1)
+      tx
+    end)
+    block= Map.put(block, "tx", transactions)
+    {:ok, block}
+
+
+  end
+
+
+  def getblock(hash, verbosity)
+      when is_binary(hash) and is_integer(verbosity) and verbosity in 0..1 do
     GenServer.call(__MODULE__, {:call_endpoint, "getblock", [hash, verbosity]}, 120_000)
   end
 
   def getblock(hash, verbosity)
-      when is_integer(hash) and is_integer(verbosity) and verbosity in 0..2 do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getblock", [Integer.to_string(hash), verbosity]},
-      120_000
-    )
+      when is_integer(hash) and is_integer(verbosity) and verbosity in 0..1 do
+    getblock(Integer.to_string(hash),verbosity)
   end
 
   def getblocksubsidy() do
@@ -258,6 +271,25 @@ defmodule Zcashex do
     GenServer.call(
       __MODULE__,
       {:call_endpoint, "z_listunifiedreceivers", [unified_address]}
+    )
+  end
+
+
+
+   @doc """
+  https://zcash-rpc.github.io/getaddressutxos.html
+  """
+  def getaddressutxos(taddr, chaininfo \\ false) do
+    GenServer.call(
+      __MODULE__,
+      {:call_endpoint, "getaddressutxos",
+       [
+         %{
+           "addresses" => [taddr],
+           "chaininfo" => chaininfo
+         }
+       ]},
+      120_000
     )
   end
 end
