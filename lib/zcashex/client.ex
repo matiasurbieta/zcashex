@@ -28,13 +28,12 @@ defmodule Zcashex.Client do
       )
 
     case response do
-      {:ok, %HTTPoison.Response{status_code: 200, body: body}} ->
-        {:ok, %{"error" => nil, "id" => "zcashex", "result" => result}} = Poison.decode(body)
-        {:reply, {:ok, result}, state}
-
       {:ok, %HTTPoison.Response{body: body}} ->
         case Poison.decode(body) do
-          {:ok, %{"error" => %{"message" => message}, "id" => "zcashex", "result" => nil}} ->
+          {:ok, %{"error" => nil, "result" => result}} ->
+            {:reply, {:ok, result}, state}
+
+          {:ok, %{"error" => %{"message" => message}}} ->
             {:reply, {:error, message}, state}
 
           _ ->
