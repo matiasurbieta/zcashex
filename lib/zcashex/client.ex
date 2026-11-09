@@ -12,7 +12,22 @@ defmodule Zcashex.Client do
   @doc """
   Calls a given Zcashd's JSON-RPC endpoint with params
   """
-  def handle_call({:call_endpoint, method, params}, _from, state) do
+  # The request runs in its own process so one slow call (an address lookup can
+  # take tens of seconds) does not queue every other caller behind it. hackney's
+  # default pool (50 connections) still bounds how many reach the node at once.
+  def handle_call({:call_endpoint, method, params}, from, state) do
+    Task.start(fn -> GenServer.reply(from, request(method, params, state)) end)
+    {:noreply, state}
+  end
+
+  @doc """
+  Calls a given Zcashd's JSON-RPC endpoint with params
+  """
+  def handle_call({:call_endpoint, method}, from, state) do
+    Zcashex.Client.handle_call({:call_endpoint, method, []}, from, state)
+  end
+
+  defp request(method, params, state) do
     response =
       HTTPoison.post(
         "http://#{state.host}:#{state.port}",
@@ -31,24 +46,17 @@ defmodule Zcashex.Client do
       {:ok, %HTTPoison.Response{body: body}} ->
         case Poison.decode(body) do
           {:ok, %{"error" => nil, "result" => result}} ->
-            {:reply, {:ok, result}, state}
+            {:ok, result}
 
           {:ok, %{"error" => %{"message" => message}}} ->
-            {:reply, {:error, message}, state}
+            {:error, message}
 
           _ ->
-            {:reply, {:error, "Unknown error."}, state}
+            {:error, "Unknown error."}
         end
 
       _ ->
-        {:reply, {:error, "Unknown error."}, state}
+        {:error, "Unknown error."}
     end
-  end
-
-  @doc """
-  Calls a given Zcashd's JSON-RPC endpoint with params
-  """
-  def handle_call({:call_endpoint, method}, from, state) do
-    Zcashex.Client.handle_call({:call_endpoint, method, []}, from, state)
   end
 end
