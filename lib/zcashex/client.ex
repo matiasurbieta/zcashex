@@ -1,62 +1,67 @@
 defmodule Zcashex.Client do
   @moduledoc """
-  Client that communicates with the Zcash node.
+  Sends JSON-RPC requests to the node.
+
+  Requests run in the calling process. A caller that gives up (a timed-out Task,
+  a killed request) takes its HTTP request with it and hackney frees the
+  connection; when requests ran in an unlinked Task behind a GenServer, the node
+  kept working for up to 120s after nobody was waiting. hackney's default pool
+  (50 connections) still bounds how many reach the node at once.
+
+  The process started by `start_link/1` only publishes the endpoint config.
   """
   use GenServer
-  require Logger
 
-  def init(state) do
-    {:ok, state}
+  @connect_timeout 2_000
+
+  def start_link(config), do: GenServer.start_link(__MODULE__, config, name: Zcashex)
+
+  @impl true
+  def init(config) do
+    :persistent_term.put(__MODULE__, config)
+    {:ok, config}
   end
 
   @doc """
-  Calls a given Zcashd's JSON-RPC endpoint with params
+  Calls `method` with `params`, waiting at most `timeout` ms for the node to
+  answer. Returns `{:ok, result}` or `{:error, reason}`; it never exits.
   """
-  # The request runs in its own process so one slow call (an address lookup can
-  # take tens of seconds) does not queue every other caller behind it. hackney's
-  # default pool (50 connections) still bounds how many reach the node at once.
-  def handle_call({:call_endpoint, method, params}, from, state) do
-    Task.start(fn -> GenServer.reply(from, request(method, params, state)) end)
-    {:noreply, state}
-  end
+  def call(method, params \\ [], timeout \\ 5_000) do
+    config = :persistent_term.get(__MODULE__)
 
-  @doc """
-  Calls a given Zcashd's JSON-RPC endpoint with params
-  """
-  def handle_call({:call_endpoint, method}, from, state) do
-    Zcashex.Client.handle_call({:call_endpoint, method, []}, from, state)
-  end
+    body =
+      Poison.encode!(%{
+        "jsonrpc" => "1.0",
+        "id" => "zcashex",
+        "method" => method,
+        "params" => params
+      })
 
-  defp request(method, params, state) do
-    response =
-      HTTPoison.post(
-        "http://#{state.host}:#{state.port}",
-        Poison.encode!(%{
-          "jsonrpc" => "1.0",
-          "id" => "zcashex",
-          "method" => method,
-          "params" => params
-        }),
-        [{"Content-Type", "text/plain"}],
-        hackney: [basic_auth: {state.username, state.password}],
-        recv_timeout: 120_000
-      )
-
-    case response do
-      {:ok, %HTTPoison.Response{body: body}} ->
-        case Poison.decode(body) do
-          {:ok, %{"error" => nil, "result" => result}} ->
-            {:ok, result}
-
-          {:ok, %{"error" => %{"message" => message}}} ->
-            {:error, message}
-
-          _ ->
-            {:error, "Unknown error."}
-        end
-
-      _ ->
-        {:error, "Unknown error."}
+    case HTTPoison.post(url(config), body, [{"Content-Type", "text/plain"}],
+           hackney: [basic_auth: {config.username, config.password}],
+           timeout: @connect_timeout,
+           recv_timeout: timeout
+         ) do
+      {:ok, %HTTPoison.Response{body: body}} -> decode(body)
+      {:error, %HTTPoison.Error{reason: reason}} -> {:error, error_message(reason)}
     end
   end
+
+  # A host given as a full URL (to reach an https endpoint) is used as is.
+  defp url(%{host: host, port: port}) do
+    if String.starts_with?(host, ["http://", "https://"]),
+      do: host,
+      else: "http://#{host}:#{port}"
+  end
+
+  defp decode(body) do
+    case Poison.decode(body) do
+      {:ok, %{"error" => nil, "result" => result}} -> {:ok, result}
+      {:ok, %{"error" => %{"message" => message}}} -> {:error, message}
+      _ -> {:error, "Unknown error."}
+    end
+  end
+
+  defp error_message(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp error_message(reason), do: inspect(reason)
 end

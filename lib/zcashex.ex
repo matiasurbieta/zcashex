@@ -1,31 +1,24 @@
 defmodule Zcashex do
   @moduledoc """
   Documentation for `Zcashex`.
-  """
 
-  @spec start_link(String.t(), String.t(), String.t(), non_neg_integer()) ::
+  Every call returns `{:ok, result}` or `{:error, reason}` and runs in the
+  caller's process (see `Zcashex.Client`). Timeouts are per method: short for
+  cheap node info, longer for block and transaction lookups, longest for the
+  address index and broadcasts, which can legitimately take seconds.
+  """
+  alias Zcashex.Client
+
+  @info 5_000
+  @lookup 10_000
+  @address 30_000
+  @submit 30_000
+
+  @spec start_link(String.t(), String.t() | non_neg_integer(), String.t(), String.t()) ::
           :ignore | {:error, any} | {:ok, pid}
   def start_link(host, port, username, password) do
-    GenServer.start_link(
-      Zcashex.Client,
-      %{
-        host: host,
-        port: port,
-        username: username,
-        password: password
-      },
-      name: __MODULE__
-    )
+    Client.start_link(%{host: host, port: port, username: username, password: password})
   end
-
-  # @doc """
-  # returns the node's state info
-  # https://zcash-rpc.github.io/getinfo.html
-  # """
-  # @spec get_info :: {:ok, map()} | {:error, String.t()}
-  # def get_info do
-  #   GenServer.call(__MODULE__, {:call_endpoint, "getinfo"})
-  # end
 
   @info_methods ~w(getblockchaininfo
                    getmempoolinfo
@@ -44,46 +37,42 @@ defmodule Zcashex do
     https://zcash-rpc.github.io/#{method}.html
     """
     def unquote(method)() do
-      GenServer.call(__MODULE__, {:call_endpoint, unquote(method)})
+      Client.call(unquote(Atom.to_string(method)), [], @info)
     end
   end)
 
   def getblock(hash, verbosity)
       when is_binary(hash) and is_integer(verbosity) and verbosity in 0..2 do
-    GenServer.call(__MODULE__, {:call_endpoint, "getblock", [hash, verbosity]}, 120_000)
+    Client.call("getblock", [hash, verbosity], @lookup)
   end
 
-  def getblock(hash, verbosity)
-      when is_integer(hash) and is_integer(verbosity) and verbosity in 0..2 do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getblock", [Integer.to_string(hash), verbosity]},
-      120_000
-    )
+  def getblock(height, verbosity)
+      when is_integer(height) and is_integer(verbosity) and verbosity in 0..2 do
+    Client.call("getblock", [Integer.to_string(height), verbosity], @lookup)
   end
 
   def getblocksubsidy() do
-    GenServer.call(__MODULE__, {:call_endpoint, "getblocksubsidy"})
+    Client.call("getblocksubsidy", [], @info)
   end
 
   def getblocksubsidy(height) when is_integer(height) do
-    GenServer.call(__MODULE__, {:call_endpoint, "getblocksubsidy", [height]})
+    Client.call("getblocksubsidy", [height], @info)
   end
 
   @doc """
   https://zcash-rpc.github.io/getnetworksolps.html
   """
   def getnetworksolps(blocks \\ 120, height \\ -1) do
-    GenServer.call(__MODULE__, {:call_endpoint, "getnetworksolps", [blocks, height]})
+    Client.call("getnetworksolps", [blocks, height], @info)
   end
 
   def getblockhashes(high, low, no_orphans \\ true, logical_times \\ true)
       when is_integer(high) and is_integer(low) and is_boolean(no_orphans) and
              is_boolean(logical_times) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getblockhashes",
-       [high, low, %{"noOrphans" => no_orphans, "logicalTimes" => logical_times}]}
+    Client.call(
+      "getblockhashes",
+      [high, low, %{"noOrphans" => no_orphans, "logicalTimes" => logical_times}],
+      @lookup
     )
   end
 
@@ -92,77 +81,49 @@ defmodule Zcashex do
   """
   def getrawtransaction(transaction_id, verbosity \\ 1)
       when is_integer(verbosity) and verbosity >= 0 do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getrawtransaction", [transaction_id, verbosity]},
-      120_000
-    )
+    Client.call("getrawtransaction", [transaction_id, verbosity], @lookup)
   end
 
   @doc """
   https://zcash-rpc.github.io/sendrawtransaction.html
   """
   def sendrawtransaction(hex) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "sendrawtransaction", [hex]},
-      120_000
-    )
+    Client.call("sendrawtransaction", [hex], @submit)
   end
 
   @doc """
   https://github.com/zcash/zcash/blob/master/doc/payment-disclosure.md
   """
   def z_validatepaymentdisclosure(hex) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "z_validatepaymentdisclosure", [hex]},
-      120_000
-    )
+    Client.call("z_validatepaymentdisclosure", [hex], @submit)
   end
 
   @doc """
   https://zcash-rpc.github.io/getaddressbalance.html
   """
   def getaddressbalance(taddr) when is_binary(taddr) do
-    payload = %{"addresses" => [taddr]}
-
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getaddressbalance", [payload]},
-      120_000
-    )
+    Client.call("getaddressbalance", [%{"addresses" => [taddr]}], @address)
   end
 
-  @doc """
-  https://zcash-rpc.github.io/getaddressbalance.html
-  """
   def getaddressbalance(taddr) when is_list(taddr) do
-    payload = %{"addresses" => taddr}
-
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getaddressbalance", [payload]},
-      120_000
-    )
+    Client.call("getaddressbalance", [%{"addresses" => taddr}], @address)
   end
 
   @doc """
   https://zcash-rpc.github.io/getaddressdeltas.html
   """
   def getaddressdeltas(taddr, start_block \\ nil, end_block \\ nil, chaininfo \\ true) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getaddressdeltas",
-       [
-         %{
-           "addresses" => [taddr],
-           "start" => start_block,
-           "end" => end_block,
-           "chainInfo" => chaininfo
-         }
-       ]},
-      120_000
+    Client.call(
+      "getaddressdeltas",
+      [
+        %{
+          "addresses" => [taddr],
+          "start" => start_block,
+          "end" => end_block,
+          "chainInfo" => chaininfo
+        }
+      ],
+      @address
     )
   end
 
@@ -170,17 +131,10 @@ defmodule Zcashex do
   https://zcash-rpc.github.io/getaddresstxids.html
   """
   def getaddresstxids(taddr, start_block \\ nil, end_block \\ nil) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getaddresstxids",
-       [
-         %{
-           "addresses" => [taddr],
-           "start" => start_block,
-           "end" => end_block
-         }
-       ]},
-      120_000
+    Client.call(
+      "getaddresstxids",
+      [%{"addresses" => [taddr], "start" => start_block, "end" => end_block}],
+      @address
     )
   end
 
@@ -188,55 +142,35 @@ defmodule Zcashex do
   https://zcash-rpc.github.io/decoderawtransaction.html
   """
   def decoderawtransaction(hexstring) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "decoderawtransaction", [hexstring]},
-      120_000
-    )
+    Client.call("decoderawtransaction", [hexstring], @lookup)
   end
 
   @doc """
   https://zcash-rpc.github.io/validateaddress.html
   """
   def validateaddress(address) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "validateaddress", [address]},
-      120_000
-    )
+    Client.call("validateaddress", [address], @info)
   end
 
   @doc """
   https://zcash-rpc.github.io/z_validateaddress.html
   """
   def z_validateaddress(address) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "z_validateaddress", [address]},
-      120_000
-    )
+    Client.call("z_validateaddress", [address], @info)
   end
 
   @doc """
   https://zcash-rpc.github.io/getblockheader.html
   """
   def getblockheader(hash) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getblockheader", [hash]},
-      120_000
-    )
+    Client.call("getblockheader", [hash], @lookup)
   end
 
   @doc """
   https://zcash-rpc.github.io/getrawmempool.html
   """
   def getrawmempool(verbose) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "getrawmempool", [verbose]},
-      120_000
-    )
+    Client.call("getrawmempool", [verbose], @lookup)
   end
 
   @doc """
@@ -244,20 +178,13 @@ defmodule Zcashex do
   https://zcash-rpc.github.io/generate.html
   """
   def generate(count) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "generate", [count]},
-      120_000
-    )
+    Client.call("generate", [count], 120_000)
   end
 
   @doc """
   https://zcash.github.io/rpc/z_listunifiedreceivers.html
   """
   def z_listunifiedreceivers(unified_address) do
-    GenServer.call(
-      __MODULE__,
-      {:call_endpoint, "z_listunifiedreceivers", [unified_address]}
-    )
+    Client.call("z_listunifiedreceivers", [unified_address], @info)
   end
 end
