@@ -21,6 +21,8 @@ defmodule Zcashex.Transaction do
     field(:version, :integer)
     field(:versiongroupid, :string)
     field(:bindingSig, :string)
+    # NU8 (ZIP 248): a v7 coinbase has an empty vin and this object instead of vin[0].coinbase
+    field(:coinbase, :map)
     embeds_many(:vin, Zcashex.VInTX)
     embeds_many(:vout, Zcashex.VOutTX)
     embeds_many(:vjoinsplit, Zcashex.VJoinSplitTX)
@@ -37,6 +39,7 @@ defmodule Zcashex.Transaction do
       :blockhash,
       :blocktime,
       :bindingSig,
+      :coinbase,
       :confirmations,
       :expiryheight,
       :height,
@@ -68,6 +71,7 @@ defmodule Zcashex.Transaction do
       :blockhash,
       :blocktime,
       :bindingSig,
+      :coinbase,
       :confirmations,
       :expiryheight,
       :height,
