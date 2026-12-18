@@ -23,6 +23,7 @@ defmodule Zcashex.MixProject do
     [
       {:httpoison, "~> 1.8"},
       {:poison, "~> 3.1"},
+      {:telemetry, "~> 1.0"},
       {:ecto, "~> 3.6"},
       {:benchee, "~> 1.0", only: :dev},
       {:ex_doc, "~> 0.14", only: :dev, runtime: false}

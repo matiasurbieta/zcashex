@@ -37,14 +37,22 @@ defmodule Zcashex.Client do
         "params" => params
       })
 
-    case HTTPoison.post(url(config), body, [{"Content-Type", "text/plain"}],
-           hackney: [basic_auth: {config.username, config.password}],
-           timeout: @connect_timeout,
-           recv_timeout: timeout
-         ) do
-      {:ok, %HTTPoison.Response{body: body}} -> decode(body)
-      {:error, %HTTPoison.Error{reason: reason}} -> {:error, error_message(reason)}
-    end
+    # [:zcashex, :call, :start | :stop] with the method only, never the params:
+    # `transport_error` is set when the node was not reached or did not answer.
+    :telemetry.span([:zcashex, :call], %{method: method}, fn ->
+      case HTTPoison.post(url(config), body, [{"Content-Type", "text/plain"}],
+             hackney: [basic_auth: {config.username, config.password}],
+             timeout: @connect_timeout,
+             recv_timeout: timeout
+           ) do
+        {:ok, %HTTPoison.Response{body: body}} ->
+          {decode(body), %{method: method, transport_error: nil}}
+
+        {:error, %HTTPoison.Error{reason: reason}} ->
+          message = error_message(reason)
+          {{:error, message}, %{method: method, transport_error: message}}
+      end
+    end)
   end
 
   # A host given as a full URL (to reach an https endpoint) is used as is.

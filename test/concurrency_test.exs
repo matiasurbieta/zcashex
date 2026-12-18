@@ -104,4 +104,21 @@ defmodule ZcashexConcurrencyTest do
 
     assert Zcashex.getblockcount() == {:ok, 1}
   end
+
+  test "each call reports its method and time, and whether the node was reached" do
+    start_client(fake_node(0))
+    parent = self()
+
+    :telemetry.attach(
+      "t",
+      [:zcashex, :call, :stop],
+      fn _, m, meta, _ -> send(parent, {m, meta}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("t") end)
+
+    assert Zcashex.getblockcount() == {:ok, 1}
+    assert_receive {%{duration: d}, %{method: "getblockcount", transport_error: nil}} when d > 0
+  end
 end
